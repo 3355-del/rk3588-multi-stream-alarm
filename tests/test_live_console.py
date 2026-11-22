@@ -39,6 +39,41 @@ class LiveConsoleTests(unittest.TestCase):
         self.assertFalse(self.controller.status()['running'])
         self.assertEqual(self.source.read_bytes(),self.original)
 
+    def test_failed_config_write_does_not_stop_detection(self):
+        response = self.controller.config_response()
+        before = self.controller.config_path.read_bytes()
+        response['config']['streams'][0]['regions'] = []
+        with patch.object(self.controller, 'process') as process, \
+             patch.object(self.controller, 'stop') as stop, \
+             patch('live_console.atomic_json', side_effect=OSError('disk write failed')):
+            process.poll.return_value = None
+            self.controller.mode = 'detect'
+            self.controller.active_revision = response['revision']
+            with self.assertRaisesRegex(OSError, 'disk write failed'):
+                self.controller.save({'revision':response['revision'], 'streams':response['config']['streams']})
+            stop.assert_not_called()
+            self.assertTrue(self.controller.status()['applied'])
+        self.assertEqual(self.controller.config_path.read_bytes(), before)
+
+    def test_failed_restart_reports_saved_but_unapplied_rules(self):
+        binary = self.root/'fixture-binary'
+        binary.touch()
+        self.controller.binary = binary
+        response = self.controller.config_response()
+        response['config']['streams'][0]['regions'] = []
+        with patch.object(self.controller, 'process') as process:
+            process.poll.return_value = None
+            self.controller.mode = 'detect'
+            self.controller.active_revision = response['revision']
+            with patch.object(self.controller, 'stop', side_effect=ValueError('stop timed out')):
+                saved = self.controller.save({'revision':response['revision'], 'streams':response['config']['streams']})
+            self.assertEqual(saved['restart_error'], 'stop timed out')
+            self.assertNotEqual(saved['revision'], response['revision'])
+            status = self.controller.status()
+            self.assertEqual(status['mode'], 'detect')
+            self.assertTrue(status['running'])
+            self.assertFalse(status['applied'])
+
     def test_stream_readiness_distinguishes_waiting_stale_and_current_frames(self):
         config = copy.deepcopy(self.config)
         config['streams'].append({**config['streams'][0], 'id': 8})

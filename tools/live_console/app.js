@@ -146,7 +146,7 @@ $('save').onclick=()=>action(async()=>{
  if(drawing)throw Error('请先完成绘制');
  message('正在校验、保存并应用规则…');
  const data=await request('/api/save',{revision,streams:config.streams.map(s=>({id:s.id,regions:s.regions})),camera_flip_180:$('rotation').value==='true'});
- adopt(data,true);invalidate();freeze(false);message(data.restart_error?'已保存但启动失败：'+data.restart_error:data.message,!!data.restart_error);
+ adopt(data,true);invalidate();freeze(false);message(data.restart_error?'规则已保存但尚未应用：'+data.restart_error:data.message,!!data.restart_error);
 });
 $('reload').onclick=()=>action(async()=>{if(dirty&&!confirm('放弃未应用修改？'))return;adopt(await request('/api/config'),true);invalidate();freeze(false);message('已重新加载保存的配置。');});
 function events(alarms, error, storage) {

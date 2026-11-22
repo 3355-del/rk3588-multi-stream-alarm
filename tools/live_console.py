@@ -139,13 +139,15 @@ class Controller:
         if mode not in ('preview', 'detect'): raise ValueError('运行模式无效')
         with self.lock:
             self._poll()
-            if self.process and self.process.poll() is None:
-                if self.mode == mode: return self.status()
-                self.stop()
-            if not self.binary.is_file(): raise ValueError(f'未找到新程序：{self.binary}，请先构建')
             config, rev = self.read_config()
+            running = self.process and self.process.poll() is None
+            if running and self.mode == mode and self.active_revision == rev:
+                return self.status()
+            if not self.binary.is_file(): raise ValueError(f'未找到新程序：{self.binary}，请先构建')
             if config.get('frame_width',1280)*config.get('frame_height',720)>1280*1280:
                 raise ValueError('实时显示支持每路最多 1280×1280 像素，请调整配置后重试')
+            if running:
+                self.stop()
             self.run_id += 1
             if self.frames != Path(self.temp.name):
                 shutil.rmtree(self.frames)
@@ -202,15 +204,15 @@ class Controller:
             if desired != config.get('camera_flip_180',False): rotate_rules(updated)
             self._poll()
             previous_mode = self.mode
-            if self.process and self.process.poll() is None: self.stop()
-            self.config_path.with_suffix('.json.bak').write_bytes(self.config_path.read_bytes())
+            atomic_json(self.config_path.with_suffix('.json.bak'), config)
             atomic_json(self.config_path, updated)
             restart_error = ''
             try:
                 if previous_mode in ('preview','detect'): self.start(previous_mode)
             except (ValueError, OSError) as error:
-                self.mode, self.error = 'failed', str(error)
-                restart_error = self.error
+                if not self.process or self.process.poll() is not None:
+                    self.mode = 'failed'
+                restart_error = self.error = str(error)
             return {**self.config_response(), 'message':'规则已保存；运行中的程序会短暂停顿并重新加载。' if previous_mode in ('preview','detect') else '规则已保存，点击启动后生效。',
                     'restart_error': restart_error}
 
