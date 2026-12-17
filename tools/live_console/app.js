@@ -158,11 +158,11 @@ function events(alarms, error, storage) {
   li.textContent='待投递 '+storage.pending+' 条 · 隔离 '+storage.quarantined+' 条 · 项目磁盘剩余 '+freeMiB+' MiB';
   list.append(li);
  }
- if (!alarms.length) {
+ if (error || !alarms.length) {
   const li=document.createElement('li');
   li.textContent=error||'暂无已入库告警';
   list.append(li);
-  return;
+  if (!alarms.length) return;
  }
  for (const alarm of alarms) {
   const li=document.createElement('li');

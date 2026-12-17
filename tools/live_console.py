@@ -250,8 +250,22 @@ class Controller:
             return [], '告警库尚未创建，启动检测后再查看。'
         try:
             with closing(sqlite3.connect(self.database.as_uri()+'?mode=ro',uri=True,timeout=.2)) as db:
-                rows = db.execute('SELECT payload,received_at FROM alarms ORDER BY id DESC LIMIT 6').fetchall()
-            return [{**json.loads(payload),'received_at':received} for payload,received in rows], ''
+                # Bound the work per status poll even when the database contains bad rows.
+                rows = db.execute('SELECT payload,received_at FROM alarms ORDER BY id DESC LIMIT 60')
+                events = []
+                skipped = 0
+                for payload, received in rows:
+                    try:
+                        event = json.loads(payload)
+                        if not isinstance(event, dict):
+                            raise ValueError('invalid alarm')
+                    except (ValueError, TypeError, RecursionError):
+                        skipped += 1
+                        continue
+                    events.append({**event, 'received_at': received})
+                    if len(events) == 6:
+                        break
+            return events, f'已跳过 {skipped} 条异常记录，告警列表可能不完整。' if skipped else ''
         except (sqlite3.Error, ValueError, TypeError):
             return [], '告警库暂时无法读取，请查看板卡日志。'
 
@@ -271,8 +285,9 @@ class Controller:
         with closing(sqlite3.connect(self.database.as_uri()+'?mode=ro',uri=True,timeout=.2)) as db:
             row=db.execute('SELECT payload FROM alarms WHERE event_id=?',(event_id,)).fetchone()
         if not row: raise ValueError('未找到告警事件')
-        name=json.loads(row[0]).get('screenshot','')
-        if not name or Path(name).name != name or not name.endswith('.png'):
+        event=json.loads(row[0])
+        name=event.get('screenshot') if isinstance(event,dict) else None
+        if not isinstance(name,str) or Path(name).name != name or not name.endswith('.png'):
             raise ValueError('此告警没有可用截图')
         config,_=self.read_config()
         directory=(self.root/config.get('screenshot_dir','screenshots')).resolve()

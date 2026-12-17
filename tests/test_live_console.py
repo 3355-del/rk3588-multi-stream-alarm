@@ -1,5 +1,7 @@
 import copy
 import json
+import sqlite3
+from contextlib import closing
 import os
 from pathlib import Path
 import sys
@@ -16,6 +18,15 @@ from live_console import Controller, Handler, ThreadingHTTPServer, rotate_rules
 
 
 class LiveConsoleTests(unittest.TestCase):
+    def test_bad_rows_do_not_hide_older_alarms(self):
+        with closing(sqlite3.connect(self.controller.database)) as db, db:
+            db.execute('CREATE TABLE alarms(id INTEGER PRIMARY KEY,payload TEXT,received_at TEXT)')
+            db.executemany('INSERT INTO alarms(payload) VALUES(?)',
+                           [(json.dumps({'track_id': i}),) for i in range(8)] + [('[]',), ('{',)])
+        events, warning = self.controller.alarm_status()
+        self.assertEqual([event['track_id'] for event in events], [7,6,5,4,3,2])
+        self.assertIn('跳过 2 条', warning)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='live-test-')
         self.root = Path(self.temp.name)
