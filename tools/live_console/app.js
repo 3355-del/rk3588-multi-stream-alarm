@@ -149,6 +149,14 @@ $('save').onclick=()=>action(async()=>{
  adopt(data,true);invalidate();freeze(false);message(data.restart_error?'规则已保存但尚未应用：'+data.restart_error:data.message,!!data.restart_error);
 });
 $('reload').onclick=()=>action(async()=>{if(dirty&&!confirm('放弃未应用修改？'))return;adopt(await request('/api/config'),true);invalidate();freeze(false);message('已重新加载保存的配置。');});
+const alarmStream = () => $('alarmScope').value === 'current' ? config.streams[streamIndex].id : null;
+function clearAlarmList() {
+ const li=document.createElement('li');
+ li.textContent='正在读取告警…';
+ $('alarms').replaceChildren(li);
+}
+$('alarmScope').onchange=clearAlarmList;
+$('stream').addEventListener('change',()=>{if(alarmStream()!==null)clearAlarmList();});
 function events(alarms, error, storage) {
  const list=$('alarms');
  list.replaceChildren();
@@ -172,7 +180,10 @@ function events(alarms, error, storage) {
     ' · 区域 '+(alarm.region_id ?? alarm.region ?? '—')+
     ' · 类别 '+(alarm.class_id ?? alarm.class ?? '—')+target+' · 置信度 '+confidence;
   const note=document.createElement('span');
-  note.textContent='事件 '+(alarm.event_id || '—')+' · 入库 '+alarm.received_at+' UTC';
+  const date=new Date(alarm.timestamp_ms);
+  const occurred=Number.isFinite(alarm.timestamp_ms)&&Number.isFinite(date.getTime())
+    ? '发生 '+date.toLocaleString('zh-CN',{hour12:false})+'（本机时间） · ' : '';
+  note.textContent=occurred+'入库 '+alarm.received_at+' UTC · 事件 '+(alarm.event_id || '—');
   li.append(note);
   if (alarm.screenshot && alarm.event_id) {
    const link=document.createElement('a');
@@ -187,7 +198,8 @@ function events(alarms, error, storage) {
 }
 async function pollStatus(){
  try{
-  const next=await request('/api/status');state=next;
+  const filter=alarmStream();
+  const next=await request('/api/status'+(filter===null?'':'?alarm_stream='+filter));state=next;
   if(run!==next.run){run=next.run;invalidate();}
   const labels={stopped:'已停止',preview:'预览中 · 无推理',detect:'检测与告警运行中',failed:'运行失败'};
   const ready=next.stream_health.filter(stream=>stream.state==='ready').length;
@@ -199,7 +211,8 @@ async function pollStatus(){
     : label;
   $('state').classList.toggle('error',next.mode==='failed'||(next.running&&selected?.state==='stale'));
   $('summary').textContent=next.hardware?'板卡画面、真实检测与警戒区在同一页面。':'当前是模拟验证，不代表真实摄像头或 NPU 效果。';
-  $('logs').textContent=next.logs.join('\n')||'尚无进程日志';events(next.alarms,next.alarm_error,next.alarm_storage);
+  $('logs').textContent=next.logs.join('\n')||'尚无进程日志';
+  if(filter===alarmStream())events(next.alarms,next.alarm_error,next.alarm_storage);
   if(next.error)message(next.error,true);
   if(!dirty)$('dirty').textContent=next.applied?'规则已应用':'规则已保存 · 启动后应用';
  }catch(e){$('state').textContent='控制台连接中断';$('state').classList.add('error');message('控制台未响应。检查 USB 与板卡窗口 A；画面可能已经过时。',true);state=null;}

@@ -40,7 +40,9 @@ class Handler(BaseHTTPRequestHandler):
                 kind = {'index.html':'text/html; charset=utf-8','app.js':'text/javascript; charset=utf-8','app.css':'text/css; charset=utf-8'}[name]
                 self.send(200,(ASSETS/name).read_bytes(),kind)
             elif target.path == '/api/config': self.send(200,controller.config_response())
-            elif target.path == '/api/status': self.send(200,controller.status())
+            elif target.path == '/api/status':
+                stream = parse_qs(target.query, keep_blank_values=True).get('alarm_stream')
+                self.send(200,controller.status(int(stream[0]) if stream else None))
             elif target.path == '/api/frame': self.send(200,controller.frame(int(parse_qs(target.query).get('stream',['0'])[0])))
             elif target.path == '/api/shot': self.send(200,controller.shot(parse_qs(target.query).get('event',[''])[0]),'image/png')
             else: self.send(404,{'error':'路径不存在'})

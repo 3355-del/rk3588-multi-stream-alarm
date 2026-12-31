@@ -18,6 +18,20 @@ from live_console import Controller, Handler, ThreadingHTTPServer, rotate_rules
 
 
 class LiveConsoleTests(unittest.TestCase):
+    def test_quiet_stream_and_nonfinite_payloads(self):
+        with closing(sqlite3.connect(self.controller.database)) as db, db:
+            db.execute('CREATE TABLE alarms(id INTEGER PRIMARY KEY,payload TEXT,received_at TEXT)')
+            db.executemany('INSERT INTO alarms(payload) VALUES(?)',
+                           [('{"stream_id":7,"track_id":2}',)] + [('{"stream_id":0}',)] * 75
+                           + [('{"stream_id":7,"confidence":1e999}',), ('{',)])
+        status = self.controller.status(7)
+        self.assertEqual([a['track_id'] for a in status['alarms']], [2])
+        self.assertIn('跳过 2 条', status['alarm_error'])
+        self.assertEqual([a['stream_id'] for a in self.controller.alarms()], [0]*6)
+        json.dumps(self.controller.status(), allow_nan=False)
+        with self.assertRaises(ValueError):
+            self.controller.status(8)
+
     def test_bad_rows_do_not_hide_older_alarms(self):
         with closing(sqlite3.connect(self.controller.database)) as db, db:
             db.execute('CREATE TABLE alarms(id INTEGER PRIMARY KEY,payload TEXT,received_at TEXT)')

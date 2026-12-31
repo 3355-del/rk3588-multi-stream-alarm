@@ -15,7 +15,10 @@
    <div class="video"><canvas id="canvas" tabindex="0" aria-label="检测画面。冻结后点击添加顶点，或拖动已有顶点。键盘可用下方坐标表修改。"></canvas><div id="empty">摄像头未启动<br><small>点击“启动预览”取景，或“启动检测与告警”查看真实检测框。</small></div></div>
    <div class="caption"><span id="frameInfo">尚无画面</span><span>预览上限 3 帧/秒，独立于推理速度</span></div>
    <p id="match">尚未检测。黄框表示目标中心在关注区域内；是否产生新告警以入库事件为准。</p>
-   <section class="events"><h3>最近已入库告警</h3><p>区域命中会受类别与冷却时间限制；这里展示数据库实际记录。</p><ol id="alarms"><li>暂无已入库告警</li></ol></section>
+   <section class="events"><h3>最近已入库告警</h3>
+    <label>告警范围 <select id="alarmScope"><option value="all">全部通道</option><option value="current">仅当前视频通道</option></select></label>
+    <p>按入库顺序显示最近 6 条。切换范围只影响列表，不改变检测规则。</p>
+    <ol id="alarms"><li>正在读取告警…</li></ol></section>
   </section>
   <aside aria-label="警戒区规则">
    <h3>警戒区规则</h3><p id="dirty">读取中</p>

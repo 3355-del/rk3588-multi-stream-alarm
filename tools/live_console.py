@@ -213,7 +213,7 @@ class Controller:
             return {**self.config_response(), 'message':'规则已保存；运行中的程序会短暂停顿并重新加载。' if previous_mode in ('preview','detect') else '规则已保存，点击启动后生效。',
                     'restart_error': restart_error}
 
-    def status(self):
+    def status(self, alarm_stream=None):
         with self.lock:
             self._poll()
             config, rev = self.read_config()
@@ -233,7 +233,9 @@ class Controller:
                          else 'stale' if age_ms > 3000 else 'ready')
                 streams.append({'id': stream_id, 'state': state, 'age_ms': age_ms})
             with self.log_lock: logs = list(self.logs)[-25:]
-            alarms, alarm_error = self.alarm_status()
+            if alarm_stream is not None and alarm_stream not in {s['id'] for s in streams}:
+                raise ValueError('告警通道不存在')
+            alarms, alarm_error = self.alarm_status(alarm_stream)
             return {'mode':self.mode, 'running':running, 'error':self.error,
                     'ready':running and bool(streams) and all(s['state']=='ready' for s in streams),
                     'stream_health':streams,
@@ -245,13 +247,23 @@ class Controller:
     def alarms(self):
         return self.alarm_status()[0]
 
-    def alarm_status(self):
+    def alarm_status(self, stream_id=None):
         if not self.database.exists():
             return [], '告警库尚未创建，启动检测后再查看。'
         try:
             with closing(sqlite3.connect(self.database.as_uri()+'?mode=ro',uri=True,timeout=.2)) as db:
-                # Bound the work per status poll even when the database contains bad rows.
-                rows = db.execute('SELECT payload,received_at FROM alarms ORDER BY id DESC LIMIT 60')
+                # Filter before limiting so a busy camera cannot hide a quiet one.
+                where, args = '', ()
+                if stream_id is not None:
+                    where = """ WHERE CASE WHEN json_valid(payload)
+                        THEN coalesce(json_extract(payload,'$.stream_id'),json_extract(payload,'$.stream'))=?
+                        ELSE 1 END"""
+                    args = (stream_id,)
+                    # A channel without events may otherwise scan the entire archive on every poll.
+                    deadline = time.monotonic() + .2
+                    db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
+                rows = db.execute('SELECT payload,received_at FROM alarms' + where +
+                                  ' ORDER BY id DESC LIMIT 60', args)
                 events = []
                 skipped = 0
                 for payload, received in rows:
@@ -259,6 +271,10 @@ class Controller:
                         event = json.loads(payload)
                         if not isinstance(event, dict):
                             raise ValueError('invalid alarm')
+                        # Never let one non-finite number or unpaired surrogate break /api/status.
+                        json.dumps(event, allow_nan=False, ensure_ascii=False).encode()
+                        if stream_id is not None and event.get('stream_id', event.get('stream')) != stream_id:
+                            continue
                     except (ValueError, TypeError, RecursionError):
                         skipped += 1
                         continue
@@ -266,7 +282,9 @@ class Controller:
                     if len(events) == 6:
                         break
             return events, f'已跳过 {skipped} 条异常记录，告警列表可能不完整。' if skipped else ''
-        except (sqlite3.Error, ValueError, TypeError):
+        except (sqlite3.Error, ValueError, TypeError) as error:
+            if isinstance(error, sqlite3.OperationalError) and str(error) == 'interrupted':
+                return [], '通道查询超时，请切换到全部通道。'
             return [], '告警库暂时无法读取，请查看板卡日志。'
 
     def alarm_storage(self):
